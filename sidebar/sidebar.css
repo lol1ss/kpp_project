@@ -1,0 +1,4 @@
+.sidebar { min-width: 260px; }
+.room-list li { transition: background-color .2s; }
+.room-list li:hover { background-color: #e0e7ff; }
+.room-list li.active { background-color: #bfdbfe; font-weight: 500; }

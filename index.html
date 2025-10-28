@@ -1,186 +1,95 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <title>Matrix Chat</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-  <!-- TailwindCSS & Alpine.js (CDN) -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/alpinejs" defer></script>
 
-  <!-- Адаптивність/PWA -->
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0ea5e9" />
+  <link rel="stylesheet" href="./assets/base.css" />
 
-  <!-- CSP: дозволяємо Tailwind CDN + Alpine + eval (потрібно для Tailwind CDN) -->
-  <meta http-equiv="Content-Security-Policy"
-        content="
-          default-src 'self';
-          script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com;
-          style-src  'self' 'unsafe-inline';
-          img-src    'self' data:;
-          font-src   'self' data:;
-          connect-src 'self' https://matrix.org;
-        ">
+  <link rel="stylesheet" href="./login/login.css" />
+  <link rel="stylesheet" href="./sidebar/sidebar.css" />
+
+  <script src="./login/login.js"></script>
+  <script src="./sidebar/sidebar.js"></script>
 </head>
 
-<body class="bg-gray-100 flex items-center justify-center h-screen">
-  <!-- Каркас компонента -->
-  <div x-data="chatApp()" class="bg-white p-6 rounded shadow-md w-96">
+<body class="bg-gray-100 flex items-center justify-center p-4">
+  <div x-data="chatApp()" class="chat-container bg-white rounded-lg shadow-lg flex w-full max-w-5xl">
 
-    <!-- ЛОГІН (видно, коли токена нема) -->
-    <template x-if="!accessToken">
-      <div>
-        <h2 class="text-xl font-bold mb-4">Login</h2>
+    <div id="sidebar-container"></div>
 
-        <input x-model.trim="username" placeholder="Username або @login:matrix.org"
-               class="border p-2 w-full mb-2 rounded outline-none focus:ring-2 focus:ring-sky-400" />
+    <div class="chat-area p-4 flex flex-col w-full">
+      <div id="login-container"></div>
 
-        <input x-model="password" type="password" placeholder="Password"
-               class="border p-2 w-full mb-2 rounded outline-none focus:ring-2 focus:ring-sky-400" />
-
-        <button @click="login"
-                :disabled="loading || !username || !password"
-                class="bg-blue-500 hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition text-white p-2 w-full rounded flex items-center justify-center">
-          <svg x-show="loading" xmlns="http://www.w3.org/2000/svg" class="animate-spin h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke-width="4"></circle>
-            <path class="opacity-75" stroke-width="4" d="M4 12a8 8 0 018-8"></path>
-          </svg>
-          <span x-text="loading ? 'Входимо…' : 'Login'"></span>
-        </button>
-
-        <p x-text="error" class="text-red-600 mt-2 text-sm"></p>
-
-        <p class="text-xs text-gray-500 mt-3">
-          Немає облікового запису? Зареєструйтесь на
-          <a href="https://account.matrix.org/register?kind=manage_account"
-             class="text-sky-600 underline" target="_blank" rel="noreferrer">account.matrix.org</a>
-        </p>
-      </div>
-    </template>
-
-    <!-- ПАНЕЛЬ ПІСЛЯ ЛОГІНУ (видно, коли токен є) -->
-    <template x-if="accessToken">
-      <div>
-        <h1 class="text-lg font-semibold mb-3">Ви успішно авторизувались. Ваша панель керування</h1>
-
-        <div class="flex flex-col h-[550px]">
-          <div class="mb-2 p-2 bg-gray-100 rounded text-sm break-words">
-            <span class="font-bold">Your Matrix ID:</span>
-            <span class="ml-1" x-text="userId ? userId : 'Loading...'"></span>
-          </div>
-
-          <section class="grid grid-cols-1 gap-3">
-            <div class="border rounded-lg p-3">
-              <h3 class="font-semibold mb-2">Профіль</h3>
-              <ul class="text-sm space-y-1">
-                <li><span class="font-medium">Ім’я:</span> <span x-text="profile.name"></span></li>
-                <li><span class="font-medium">Email:</span> <span x-text="profile.email"></span></li>
-                <li><span class="font-medium">Місто:</span> <span x-text="profile.city"></span></li>
-              </ul>
-            </div>
-
-            <div class="border rounded-lg p-3">
-              <h3 class="font-semibold mb-2">Коротке резюме</h3>
-              <p class="text-sm leading-6" x-text="profile.summary"></p>
-
-              <h4 class="font-semibold mt-3 mb-1">Навички</h4>
-              <div class="mt-1 flex flex-wrap gap-2">
-                <template x-for="tag in profile.skills" :key="tag">
-                  <span class="px-2 py-1 border rounded-lg text-xs bg-gray-50" x-text="tag"></span>
-                </template>
-              </div>
-            </div>
-          </section>
-
-          <div class="mt-4 flex items-center justify-between">
-            <button @click="logout" class="text-sm px-3 py-2 rounded-lg border hover:bg-gray-50">Вийти</button>
-            <span class="text-xs text-gray-500">Порада: розгорніть розділ «Резюме» під свої дані</span>
+      <template x-if="accessToken && roomId">
+        <div class="mt-4">
+          <h2 class="text-lg font-semibold mb-2" x-text="'Room: ' + (rooms.find(r => r.roomId === roomId)?.name || roomId)"></h2>
+          <div class="p-3 border rounded bg-gray-50 text-sm text-gray-600">
+            (Тут буде область повідомлень. Для навчального прикладу функції fetchMessages() залишено заглушкою)
           </div>
         </div>
-      </div>
-    </template>
+      </template>
+    </div>
   </div>
 
-  <!-- ЛОГІКА ALPINE -->
   <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // Завантаження login.html
+      fetch('./login/login.html')
+        .then(r => r.text())
+        .then(html => {
+          document.getElementById('login-container').innerHTML = html;
+        })
+        .catch(err => console.error('Error loading login:', err));
+
+      fetch('./sidebar/sidebar.html')
+        .then(r => r.text())
+        .then(html => {
+          document.getElementById('sidebar-container').innerHTML = html;
+        })
+        .catch(err => console.error('Error loading sidebar:', err));
+    });
+
     function chatApp() {
       return {
         username: '',
         password: '',
         accessToken: '',
         userId: '',
+
+        roomId: '',
+        joinRoomId: '',
+        newRoomName: '',
+        newRoomId: '',
+        rooms: [],
+        messages: [],
+        newMessage: '',
+        inviteUser: '',
+        lastSyncToken: '',
         error: '',
-        loading: false,
 
-        profile: {
-          name: 'Віктор',
-          email: 'gyy25404@gmail.com',
-          city: 'Kiyv',
-          summary: 'PWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWAPWA.',
-          skills: ['HTML', 'CSS/Tailwind', 'JavaScript', 'PWA', 'Alpine.js']
-        },
+        // параметри сортування
+        sortKey: 'name',   // 'name' | 'roomId'
+        sortOrder: 'asc',  // 'asc' | 'desc'
 
-        localizeError(code, fallback = 'Сталася помилка. Спробуйте ще раз.') {
-          const map = {
-            'M_FORBIDDEN': 'Доступ заборонено: невірні облікові дані.',
-            'M_USER_DEACTIVATED': 'Обліковий запис деактивовано.',
-            'M_LIMIT_EXCEEDED': 'Перевищено ліміт спроб. Спробуйте пізніше.',
-            'M_UNKNOWN_TOKEN': 'Невідомий або прострочений токен.',
-            'DEFAULT': fallback
-          };
-          return map[code] || map.DEFAULT;
-        },
+        // методи (передаємо реалізації з файлів компонентів)
+        login,                 // з login/login.js
+        createRoom,            // з sidebar/sidebar.js
+        fetchRoomsWithNames,   // з sidebar/sidebar.js
+        switchRoom,            // з sidebar/sidebar.js
+        setSort,               // з sidebar/sidebar.js
+        sortRooms,             // з sidebar/sidebar.js
+        getRoomName,           // з sidebar/sidebar.js
 
-        async login() {
-          this.error = '';
-          this.loading = true;
-          try {
-            const res = await fetch('https://matrix.org/_matrix/client/r0/login', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                type: 'm.login.password',
-                user: this.username,
-                password: this.password
-              })
-            });
-            const data = await res.json();
-            if (data && data.access_token) {
-              this.accessToken = data.access_token;
-              this.userId = data.user_id || '';
-            } else {
-              const errCode = (data && data.errcode) || '';
-              this.error = this.localizeError(errCode, 'Помилка входу. Перевірте логін або пароль.');
-            }
-          } catch (e) {
-            this.error = 'Помилка мережі. Перевірте підключення до Інтернету.';
-            console.error(e);
-          } finally {
-            this.loading = false;
-          }
-        },
-
-        logout() {
-          this.username = '';
-          this.password = '';
-          this.accessToken = '';
-          this.userId = '';
+        async fetchMessages() {
+          return;
         }
       }
     }
-  </script>
-
-  <!-- Маленький діагностичний бейдж, якщо Alpine не піднявся -->
-  <script>
-    window.addEventListener('load', () => {
-      if (!window.Alpine) {
-        const warn = document.createElement('div');
-        warn.style.cssText = 'position:fixed;bottom:10px;left:10px;background:#fee;border:1px solid #f99;padding:8px 12px;border-radius:8px;font:14px/1.3 system-ui';
-        warn.textContent = 'Alpine.js не завантажився. Перевірте інтернет або CSP.';
-        document.body.appendChild(warn);
-      }
-    });
   </script>
 </body>
 </html>
