@@ -1,31 +1,50 @@
+<!-- chat.html -->
 <div class="chat">
-  <!-- Поточний користувач / кімната -->
+  <!-- Статусная строка с информацией о пользователе и комнате -->
   <div class="chat__status">
-    <div>
-      <strong>Your Matrix ID:</strong>
-      <span id="chat-user-id">—</span>
+    <div class="chat__user-info">
+      <span class="chat__label">Ваш Matrix ID</span>
+      <span id="chat-user-id" class="chat__value">—</span>
     </div>
-    <div>
-      <strong>Room ID:</strong>
-      <span id="chat-room-id" class="pill" title="Click to copy">Not selected</span>
-      <small class="muted">(click to copy)</small>
+    <div class="chat__room-info">
+      <span class="chat__label">Поточна кімната</span>
+      <span id="chat-room-id" class="chat__value chat__room-pill" title="Клікніть для копіювання">
+        Не обрано
+      </span>
     </div>
-  </div>
-<!-- Повідомлення -->
-  <div class="chat__messages">
-    <div class="chat__messages-head">
-      <strong>Messages</strong>
-      <button id="chat-refresh" class="btn btn--light">Sync now</button>
-    </div>
-    <div id="chat-messages" class="messages"></div>
   </div>
 
-  <!-- Ввід повідомлення -->
+  <!-- Контейнер сообщений -->
+  <div class="chat__messages-container">
+    <div class="chat__messages-header">
+      <h3 class="chat__messages-title">Повідомлення</h3>
+      <button id="chat-refresh" class="chat__refresh-btn">
+        <span>🔄</span>
+        <span>Оновити</span>
+      </button>
+    </div>
+    
+    <div id="chat-messages" class="chat__messages">
+      <div class="chat__empty">
+        Оберіть кімнату для перегляду повідомлень
+      </div>
+    </div>
+  </div>
+
+  <!-- Панель ввода сообщения -->
   <div class="chat__composer">
-    <textarea id="chat-input" class="input input--area" placeholder="Type your message..."></textarea>
-    <button id="chat-send" class="btn btn--primary">Send</button>
+    <textarea 
+      id="chat-input" 
+      class="chat__input" 
+      placeholder="Напишіть ваше повідомлення..."
+      rows="3"
+    ></textarea>
+    <button id="chat-send" class="chat__send-btn">
+      <span>Надіслати</span>
+      <span>✈</span>
+    </button>
   </div>
 
-  <!-- Повідомлення про помилки -->
-  <div id="chat-error" class="error" hidden></div>
+  <!-- Блок ошибок -->
+  <div id="chat-error" class="chat__error" style="display: none;"></div>
 </div>

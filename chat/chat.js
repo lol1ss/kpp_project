@@ -1,286 +1,340 @@
-// Простий модуль Chat, що працює з global window.AppAuth (accessToken, userId)
+// chat.js
 window.Chat = (() => {
   const state = {
     accessToken: '',
     userId: '',
     roomId: '',
     lastSyncToken: '',
-    rooms: [],
     messages: [],
-    syncTimer: null
+    syncTimer: null,
+    isTyping: false
   };
 
-  // === УТИЛІТИ ===
-  const api = (path, opts = {}) => fetch(
-    `https://matrix.org/_matrix/client/r0${path}`,
-    {
-      ...opts,
-      headers: {
-        'Authorization': `Bearer ${state.accessToken}`,
-        'Content-Type': 'application/json',
-        ...(opts.headers || {})
-      }
-    }
-  ).then(r => r.json());
-
-  // FIX: правильний синтаксис іменованого хелпера
+  // Утилиты
   const $ = (id) => document.getElementById(id);
 
-  const showError = (msg) => {
-    const box = $('chat-error');
-    if (!box) return;
-    box.textContent = msg || '';
-    box.hidden = !msg;
+  const showError = (message) => {
+    const errorEl = $('chat-error');
+    if (!errorEl) return;
+
+    if (message) {
+      errorEl.textContent = message;
+      errorEl.style.display = 'flex';
+      setTimeout(() => {
+        errorEl.style.display = 'none';
+      }, 5000);
+    } else {
+      errorEl.style.display = 'none';
+    }
   };
 
-  const renderUser = () => {
+  const renderUserInfo = () => {
     const userEl = $('chat-user-id');
-    if (userEl) userEl.textContent = state.userId || '—';
+    const roomEl = $('chat-room-id');
 
-    const pill = $('chat-room-id');
-    if (pill) {
-      pill.textContent = state.roomId || 'Not selected';
-      pill.onclick = () => {
-        if (!state.roomId) return;
-        navigator.clipboard.writeText(state.roomId).catch(() => {});
-      };
+    if (userEl) {
+      userEl.textContent = state.userId || '—';
+    }
+
+    if (roomEl) {
+      roomEl.textContent = state.roomId ? state.roomId.substring(0, 20) + '...' : 'Не обрано';
+      
+      if (state.roomId) {
+        roomEl.title = `Клікніть для копіювання: ${state.roomId}`;
+        roomEl.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(state.roomId);
+            // Временная подсветка
+            roomEl.style.background = 'rgba(255, 255, 255, 0.4)';
+            setTimeout(() => {
+              roomEl.style.background = '';
+            }, 300);
+          } catch (err) {
+            console.error('Copy failed:', err);
+          }
+        };
+      } else {
+        roomEl.title = '';
+        roomEl.onclick = null;
+      }
     }
   };
 
-  const renderRooms = () => {
-    const list = $('chat-rooms-list');
-    if (!list) return;
-    list.innerHTML = '';
-    for (const r of state.rooms) {
-      const li = document.createElement('li');
-      const name = r.name || r.roomId;
-      li.innerHTML = `
-        <span title="${r.roomId}">${name}</span>
-        <span>
-          <button data-room="${r.roomId}" class="btn btn--light">Open</button>
-        </span>
-      `;
-      list.appendChild(li);
-    }
-    list.querySelectorAll('button[data-room]').forEach(btn => {
-      btn.addEventListener('click', () => switchRoom(btn.dataset.room));
+  const formatTime = (timestamp) => {
+    return new Date(timestamp).toLocaleTimeString('uk-UA', {
+      hour: '2-digit',
+      minute: '2-digit'
     });
   };
 
   const renderMessages = () => {
-    const box = $('chat-messages');
-    if (!box) return;
-    box.innerHTML = '';
-    for (const m of state.messages) {
-      const item = document.createElement('div');
-      item.className = 'msg';
-      const who = (m.sender === state.userId) ? 'You' : (m.sender || 'user');
-      item.innerHTML = `
-        <div class="msg__meta">${who}</div>
-        <div class="msg__body">${m.body || ''}</div>
+    const messagesEl = $('chat-messages');
+    if (!messagesEl) return;
+
+    if (state.messages.length === 0) {
+      messagesEl.innerHTML = `
+        <div class="chat__empty">
+          ${state.roomId ? 'Немає повідомлень у цій кімнаті' : 'Оберіть кімнату для перегляду повідомлень'}
+        </div>
       `;
-      box.appendChild(item);
+      return;
     }
-    box.scrollTop = box.scrollHeight;
+
+    messagesEl.innerHTML = state.messages.map(msg => {
+      const isOwn = msg.sender === state.userId;
+      const senderName = isOwn ? 'Ви' : (msg.displayName || msg.sender || 'Користувач');
+      
+      return `
+        <div class="chat__message ${isOwn ? 'chat__message--own' : 'chat__message--other'}">
+          <div class="chat__message-sender">${senderName}</div>
+          <div class="chat__message-bubble">
+            <div class="chat__message-text">${msg.body || ''}</div>
+            <div class="chat__message-time">${formatTime(msg.timestamp || Date.now())}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Автопрокрутка к последнему сообщению
+    messagesEl.scrollTop = messagesEl.scrollHeight;
   };
 
-  // === МЕТОДИ ЗАВДАННЯ ===
-
-  async function createRoom() {
-    const nameInput = $('chat-new-room-name');
-    const name = nameInput ? nameInput.value.trim() : '';
-    if (!name) return showError('Введіть назву кімнати');
-    showError('');
-    const data = await api('/createRoom', { method: 'POST', body: JSON.stringify({ name }) });
-    if (data.room_id) {
-      state.roomId = data.room_id;
-      if (nameInput) nameInput.value = '';
-      renderUser();
-      await fetchRoomsWithNames();
-      await fetchMessages();
-      // ДОДАНО: повідомляємо інші модулі та Login про новий активний room
-      document.dispatchEvent(new CustomEvent('room:changed', { detail: { roomId: state.roomId } }));
-    } else {
-      showError(data.error || 'Create room failed');
+  const apiCall = async (path, options = {}) => {
+    if (!state.accessToken) {
+      throw new Error('Необхідна авторизація');
     }
-  }
 
-  async function fetchRoomsWithNames() {
-    if (!state.accessToken) return;
-    const joined = await api('/joined_rooms');
-    const result = [];
-    if (Array.isArray(joined?.joined_rooms)) {
-      for (const rid of joined.joined_rooms) {
-        let name = rid;
-        try {
-          const summary = await api(`/rooms/${encodeURIComponent(rid)}/state/m.room.name`);
-          name = summary?.name || rid;
-        } catch (_) {}
-        result.push({ roomId: rid, name });
+    const url = `https://matrix.org/_matrix/client/r0${path}`;
+    const config = {
+      headers: {
+        'Authorization': `Bearer ${state.accessToken}`,
+        'Content-Type': 'application/json',
+        ...options.headers
+      },
+      ...options
+    };
+
+    try {
+      const response = await fetch(url, config);
+      const data = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
       }
+      
+      return data;
+    } catch (error) {
+      console.error('API call failed:', error);
+      throw error;
     }
-    state.rooms = result;
-    renderRooms();
-  }
+  };
 
-  function getRoomName(roomId) {
-    return state.rooms.find(r => r.roomId === roomId)?.name || roomId;
-  }
+  // Основные методы
+  const sendMessage = async () => {
+    const inputEl = $('chat-input');
+    const message = inputEl?.value.trim();
 
-  function switchRoom(roomId) {
-    if (!roomId) return;
+    if (!message) {
+      showError('Введіть повідомлення');
+      return;
+    }
+
+    if (!state.roomId) {
+      showError('Оберіть кімнату для надсилання повідомлень');
+      return;
+    }
+
+    const sendBtn = $('chat-send');
+    sendBtn.disabled = true;
+    sendBtn.innerHTML = '<span>Надсилання...</span><span>⏳</span>';
+
+    try {
+      const result = await apiCall(`/rooms/${encodeURIComponent(state.roomId)}/send/m.room.message`, {
+        method: 'POST',
+        body: JSON.stringify({
+          msgtype: 'm.text',
+          body: message
+        })
+      });
+
+      console.log('Message sent:', result); // Додано для дебагу
+
+      // Очищаем поле ввода
+      if (inputEl) {
+        inputEl.value = '';
+        inputEl.style.height = 'auto';
+      }
+
+      // Добавляем сообщение локально и обновляем
+      state.messages.push({
+        id: result.event_id,
+        body: message,
+        sender: state.userId,
+        timestamp: Date.now()
+      });
+      
+      renderMessages();
+      
+    } catch (error) {
+      showError(`Помилка надсилання: ${error.message}`);
+    } finally {
+      sendBtn.disabled = false;
+      sendBtn.innerHTML = '<span>Надіслати</span><span>✈</span>';
+    }
+  };
+
+  const fetchMessages = async () => {
+    if (!state.accessToken || !state.roomId) {
+      return;
+    }
+
+    try {
+      console.log('Fetching messages for room:', state.roomId); // Додано для дебагу
+      
+      const query = state.lastSyncToken 
+        ? `?since=${encodeURIComponent(state.lastSyncToken)}&timeout=10000`
+        : '?timeout=10000';
+
+      const data = await apiCall(`/sync${query}`);
+
+      if (data?.next_batch) {
+        state.lastSyncToken = data.next_batch;
+      }
+
+      const roomData = data?.rooms?.join?.[state.roomId];
+      if (roomData?.timeline?.events) {
+        const newMessages = roomData.timeline.events
+          .filter(event => 
+            event.type === 'm.room.message' && 
+            event.content?.body &&
+            !state.messages.some(msg => msg.id === event.event_id)
+          )
+          .map(event => ({
+            id: event.event_id,
+            body: event.content.body,
+            sender: event.sender,
+            displayName: event.content?.displayname,
+            timestamp: event.origin_server_ts
+          }));
+
+        if (newMessages.length > 0) {
+          state.messages = [...state.messages, ...newMessages];
+          renderMessages();
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch messages:', error);
+    }
+  };
+
+  const switchRoom = (roomId) => {
+    console.log('Chat: Switching to room:', roomId); // Додано для дебагу
+    
     state.roomId = roomId;
     state.messages = [];
     state.lastSyncToken = '';
-    renderUser();
+    
+    renderUserInfo();
     renderMessages();
-    fetchMessages();
-    // ДОДАНО
-    document.dispatchEvent(new CustomEvent('room:changed', { detail: { roomId } }));
-  }
-
-  async function inviteUserToRoom() {
-    const inviteEl = $('chat-invite-user');
-    const invite = inviteEl ? inviteEl.value.trim() : '';
-    if (!invite || !state.roomId) return showError('Введіть user_id та оберіть кімнату');
-    showError('');
-    const data = await api(`/rooms/${encodeURIComponent(state.roomId)}/invite`, {
-      method: 'POST',
-      body: JSON.stringify({ user_id: invite })
-    });
-    if (data.errcode) {
-      showError(data.error || 'Invite failed');
-    } else if (inviteEl) {
-      inviteEl.value = '';
-      await fetchRoomsWithNames();
-    }
-  }
-
-  async function joinRoom() {
-    const joinEl = $('chat-join-room-id');
-    const rid = joinEl ? joinEl.value.trim() : '';
-    if (!rid) return;
-    showError('');
-    const data = await api(`/join/${encodeURIComponent(rid)}`, { method: 'POST' });
-    if (data.room_id) {
-      state.roomId = rid;
-      if (joinEl) joinEl.value = '';
-      state.messages = [];
-      state.lastSyncToken = '';
-      renderUser();
-      await fetchRoomsWithNames();
+    
+    if (roomId) {
       fetchMessages();
-      // ДОДАНО
-      document.dispatchEvent(new CustomEvent('room:changed', { detail: { roomId: state.roomId } }));
-    } else {
-      showError(data.error || 'Join failed');
     }
-  }
+  };
 
-  async function sendMessage() {
-    const ta = $('chat-input');
-    const msg = (ta?.value || '').trim();
-    if (!msg || !state.roomId) return;
-    showError('');
-    const data = await api(`/rooms/${encodeURIComponent(state.roomId)}/send/m.room.message`, {
-      method: 'POST',
-      body: JSON.stringify({ msgtype: 'm.text', body: msg })
-    });
-    if (data.event_id) {
-      state.messages.push({ id: data.event_id, body: msg, sender: state.userId });
-      if (ta) ta.value = '';
+  const refreshMessages = () => {
+    if (state.roomId) {
+      fetchMessages();
+    } else {
+      showError('Оберіть кімнату для оновлення повідомлень');
+    }
+  };
+
+  // Публичный API
+  return {
+    init(host) {
+      // Инициализация состояния
+      state.accessToken = window.AppAuth.accessToken || '';
+      state.userId = window.AppAuth.userId || '';
+      state.roomId = window.AppAuth.currentRoomId || '';
+
+      // Привязка событий
+      $('chat-send')?.addEventListener('click', sendMessage);
+      $('chat-refresh')?.addEventListener('click', refreshMessages);
+
+      // Отправка по Enter (Ctrl+Enter для новой строки)
+      $('chat-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+
+      // Автоматическое изменение высоты textarea
+      $('chat-input')?.addEventListener('input', function() {
+        this.style.height = 'auto';
+        this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+      });
+
+      // Рендер начального состояния
+      renderUserInfo();
       renderMessages();
-    } else {
-      showError(data.error || 'Send failed');
-    }
-  }
 
-  async function fetchMessages() {
-    if (!state.accessToken || !state.roomId) return;
-    const qs = state.lastSyncToken ? `?since=${encodeURIComponent(state.lastSyncToken)}&timeout=10000` : '?timeout=10000';
-    const data = await api(`/sync${qs}`);
-    if (data?.next_batch) {
-      state.lastSyncToken = data.next_batch;
-      const roomData = data.rooms?.join?.[state.roomId];
-      if (roomData?.timeline?.events?.length) {
-        for (const ev of roomData.timeline.events) {
-          if (ev.type === 'm.room.message' && ev.content?.body) {
-            if (!state.messages.find(m => m.id === ev.event_id)) {
-              state.messages.push({ id: ev.event_id, body: ev.content.body, sender: ev.sender });
-            }
+      // Автосинхронизация
+      if (state.syncTimer) {
+        clearInterval(state.syncTimer);
+      }
+      state.syncTimer = setInterval(fetchMessages, 3000);
+
+      // Обработчики событий
+      document.addEventListener('auth:success', (e) => {
+        state.accessToken = e.detail.accessToken;
+        state.userId = e.detail.userId;
+        renderUserInfo();
+        
+        // Перевіряємо, чи є вже обрана кімната
+        if (window.Sidebar?.getCurrentRoomId) {
+          const currentRoomId = window.Sidebar.getCurrentRoomId();
+          if (currentRoomId && currentRoomId !== state.roomId) {
+            switchRoom(currentRoomId);
           }
         }
+      });
+
+      document.addEventListener('auth:logout', () => {
+        state.accessToken = '';
+        state.userId = '';
+        state.roomId = '';
+        state.messages = [];
+        state.lastSyncToken = '';
+        
+        if (state.syncTimer) {
+          clearInterval(state.syncTimer);
+          state.syncTimer = null;
+        }
+        
+        renderUserInfo();
         renderMessages();
+        showError('');
+      });
+
+      document.addEventListener('room:changed', (e) => {
+        const roomId = e.detail?.roomId;
+        console.log('Chat: Received room:changed event:', roomId); // Додано для дебагу
+        
+        if (roomId !== state.roomId) {
+          switchRoom(roomId);
+        }
+      });
+
+      // Загрузка сообщений если комната уже выбрана
+      if (state.roomId) {
+        fetchMessages();
       }
-    }
-  }
+    },
 
-  // === ПУБЛІЧНА ІНІЦІАЛІЗАЦІЯ ===
-  function init(host) {
-    // Стартові значення з глобального Auth
-    state.accessToken = window.AppAuth.accessToken || '';
-    state.userId = window.AppAuth.userId || '';
-
-    // Прив'язка елементів UI
-    $('chat-create-room')?.addEventListener('click', createRoom);
-    $('chat-join-room')?.addEventListener('click', joinRoom);
-    $('chat-invite')?.addEventListener('click', inviteUserToRoom);
-    $('chat-send')?.addEventListener('click', sendMessage);
-    $('chat-refresh')?.addEventListener('click', fetchMessages);
-    $('chat-refresh-rooms')?.addEventListener('click', fetchRoomsWithNames);
-
-    renderUser();
-    fetchRoomsWithNames();
-
-    // Автосинхронізація
-    if (state.syncTimer) clearInterval(state.syncTimer);
-    state.syncTimer = setInterval(fetchMessages, 5000);
-
-    // На події логіна підставляємо токен/ID і оновлюємо
-    document.addEventListener('auth:success', (e) => {
-      state.accessToken = e.detail.accessToken;
-      state.userId = e.detail.userId;
-      renderUser();
-      fetchRoomsWithNames();
-      fetchMessages();
-    });
-
-    document.addEventListener('auth:logout', () => {
-      state.accessToken = '';
-      state.userId = '';
-      state.roomId = '';
-      state.messages = [];
-      state.rooms = [];
-      state.lastSyncToken = '';
-      renderUser();
-      renderRooms();
-      renderMessages();
-      showError('');
-    });
-
-    // ДОДАНО: коли Sidebar переключає кімнату
-    document.addEventListener('room:changed', (e) => {
-      const rid = e?.detail?.roomId || '';
-      if (!rid) return;
-      state.roomId = rid;
-      state.messages = [];
-      state.lastSyncToken = '';
-      renderUser();
-      renderMessages();
-      fetchMessages();
-    });
-  }
-
-  // Експортуємо методи (на випадок якщо треба викликати зовні)
-  return {
-    init,
-    createRoom,
-    fetchRoomsWithNames,
-    getRoomName,
-    switchRoom,
-    inviteUserToRoom,
-    joinRoom,
     sendMessage,
-    fetchMessages
+    fetchMessages,
+    switchRoom
   };
 })();

@@ -3,18 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Project-kp-2-5</title>
+  <title>Chats by Mamchur</title>
 
-  <!-- Сторінкові стилі -->
   <link rel="stylesheet" href="./index.css" />
-
-  <!-- Стилі компонентів -->
   <link rel="stylesheet" href="./sidebar/sidebar.css" />
   <link rel="stylesheet" href="./login/login.css" />
   <link rel="stylesheet" href="./chat/chat.css" />
   <link rel="stylesheet" href="./user/user.css" />
 
-  <!-- Скрипти компонентів -->
   <script src="./sidebar/sidebar.js" defer></script>
   <script src="./login/login.js" defer></script>
   <script src="./chat/chat.js" defer></script>
@@ -23,46 +19,32 @@
 
 <body class="index-container">
   <div class="page">
-    <header class="page__header">
-      <h1></h1>
-      <p><code>Matrix</code></p>
-    </header>
 
     <main class="page__main">
-      <!-- Ліва колонка: Rooms -->
       <aside id="sidebar-root" class="sidebar-root"></aside>
 
-      <!-- Центральна колонка: Login + Chat -->
       <section class="content">
-        <!-- Форма логіну / кабінет -->
         <div id="login-root"></div>
-
-        <!-- Контейнер для чату -->
         <div id="chat-container" class="chat-container"></div>
       </section>
 
-      <!-- Права колонка: Users -->
       <aside id="user-root" class="user-root"></aside>
     </main>
   </div>
 
   <script>
-    // Глобальний об'єкт авторизації (загальний для всіх компонентів)
     window.AppAuth = { accessToken: '', userId: '' };
 
-    // Допоміжний завантажувач HTML-фрагментів
     async function loadFragment(path) {
-      // Якщо працюєш через Electron preload -> безпечний API
       if (window.components?.load) {
         return await window.components.load(path);
       }
-      // Якщо просто з веб-сервера -> стандартний fetch
       const res = await fetch(path);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.text();
     }
 
     document.addEventListener('DOMContentLoaded', async () => {
-      // 1) Спочатку показуємо тільки LOGIN
       const loginHost = document.getElementById('login-root');
       try {
         loginHost.innerHTML = await loadFragment('./login/login.html');
@@ -71,7 +53,9 @@
             onAuth: ({ accessToken, userId }) => {
               window.AppAuth.accessToken = accessToken;
               window.AppAuth.userId = userId;
-              document.dispatchEvent(new CustomEvent('auth:success', { detail: { accessToken, userId } }));
+              document.dispatchEvent(new CustomEvent('auth:success', { 
+                detail: { accessToken, userId } 
+              }));
             },
             onLogout: () => {
               window.AppAuth.accessToken = '';
@@ -81,41 +65,29 @@
           });
         }
       } catch (e) {
-        loginHost.innerHTML = '<div class="login__error">Не вдалося завантажити форму авторизації.</div>';
-        console.error('Login load error:', e);
+        loginHost.innerHTML = '<div class="error">Помилка завантаження форми авторизації</div>';
       }
 
-      // 2) Після успішного логіну вантажимо Sidebar/Chat/User
       document.addEventListener('auth:success', async () => {
-        // SIDEBAR
-        const sidebarHost = document.getElementById('sidebar-root');
-        try {
-          sidebarHost.innerHTML = await loadFragment('./sidebar/sidebar.html');
-          if (window.Sidebar?.init) window.Sidebar.init(sidebarHost);
-        } catch (e) {
-          sidebarHost.innerHTML = '<div class="sidebar__error">Не вдалося завантажити sidebar.</div>';
-          console.error('Sidebar load error:', e);
-        }
+        const loadComponent = async (id, path, initFunc) => {
+          const host = document.getElementById(id);
+          try {
+            host.innerHTML = await loadFragment(path);
+            if (initFunc) initFunc(host);
+          } catch (e) {
+            host.innerHTML = `<div class="error">Помилка завантаження ${id}</div>`;
+          }
+        };
 
-        // CHAT
-        const chatHost = document.getElementById('chat-container');
-        try {
-          chatHost.innerHTML = await loadFragment('./chat/chat.html');
-          if (window.Chat?.init) window.Chat.init(chatHost);
-        } catch (e) {
-          chatHost.innerHTML = '<div class="chat__error">Не вдалося завантажити чат.</div>';
-          console.error('Chat load error:', e);
-        }
+        await loadComponent('sidebar-root', './sidebar/sidebar.html', window.Sidebar?.init);
+        await loadComponent('chat-container', './chat/chat.html', window.Chat?.init);
+        await loadComponent('user-root', './user/user.html', window.User?.init);
+      });
 
-        // USER
-        const userHost = document.getElementById('user-root');
-        try {
-          userHost.innerHTML = await loadFragment('./user/user.html');
-          if (window.User?.init) window.User.init(userHost);
-        } catch (e) {
-          userHost.innerHTML = '<div class="user__error">Не вдалося завантажити user.</div>';
-          console.error('User load error:', e);
-        }
+      document.addEventListener('auth:logout', () => {
+        document.getElementById('sidebar-root').innerHTML = '';
+        document.getElementById('chat-container').innerHTML = '';
+        document.getElementById('user-root').innerHTML = '';
       });
     });
   </script>

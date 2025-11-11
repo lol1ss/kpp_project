@@ -1,28 +1,48 @@
 <!-- sidebar/sidebar.html -->
-<div class="sidebar p-4 bg-gray-50 border-r border-gray-200 overflow-y-auto">
-  <h2 class="text-xl font-bold mb-4">Rooms</h2>
-
-  <!-- Список кімнат -->
-  <div class="room-list space-y-1 px-4">
-    <ul class="sidebar-list" id="rooms-list">
-      <!-- Рендериться у sidebar.js -->
-    </ul>
+<div class="sidebar">
+  <div class="sidebar__header">
+    <h2 class="sidebar__title">Кімнати чату</h2>
   </div>
 
-  <!-- Створення кімнати -->
-  <div class="mt-4">
-    <input id="new-room-name" placeholder="New room name" class="border p-2 w-full mb-2 rounded">
-    <button id="create-room-btn" class="bg-indigo-500 text-white p-2 w-full rounded hover:bg-indigo-600 transition">
-      Create Room
-    </button>
-    <p id="new-room-id" class="text-sm text-gray-600 mt-1" hidden>Room ID: <span></span></p>
-  </div>
+  <div class="sidebar__content">
+    <!-- Список кімнат -->
+    <div class="sidebar__section">
+      <h3 class="sidebar__section-title">Мої кімнати</h3>
+      <ul class="sidebar-list" id="rooms-list">
+        <li class="sidebar__empty">Завантаження кімнат...</li>
+      </ul>
+    </div>
 
-  <!-- Учасники активної кімнати -->
-  <div id="members-block" class="mt-6 p-4 bg-gray-100 rounded-lg" hidden>
-    <h3 class="text-sm font-semibold text-gray-700 mb-2">Members</h3>
-    <ul id="members-list" class="text-sm space-y-1">
-      <!-- Рендериться у sidebar.js -->
-    </ul>
+    <!-- Створення нової кімнати -->
+    <div class="sidebar__section">
+      <h3 class="sidebar__section-title">Створити кімнату</h3>
+      <div class="sidebar__create">
+        <div class="sidebar__input-group">
+          <input 
+            id="new-room-name" 
+            class="sidebar__input" 
+            placeholder="Назва нової кімнати"
+            maxlength="50"
+          >
+          <button id="create-room-btn" class="sidebar__btn sidebar__btn--primary">
+            <span>+</span>
+          </button>
+        </div>
+        <p class="sidebar__hint">Натисніть Enter або кнопку для створення</p>
+        <div id="new-room-id" class="sidebar__room-id" style="display: none;">
+          <strong>ID кімнати:</strong> <span></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Учасники активної кімнати -->
+    <div class="sidebar__section">
+      <h3 class="sidebar__section-title">Учасники кімнати</h3>
+      <div id="members-block" class="sidebar__members">
+        <ul id="members-list" class="sidebar__members-list">
+          <li class="sidebar__empty">Оберіть кімнату для перегляду учасників</li>
+        </ul>
+      </div>
+    </div>
   </div>
 </div>

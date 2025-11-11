@@ -1,7 +1,4 @@
-// sidebar/sidebar.js
-// Працює з index.html, який після auth:success підвантажує цей фрагмент і викликає Sidebar.init(host).
-// Виконує ТЗ: створення кімнат, видалення (leave), показ учасників, kick користувача.
-
+// sidebar.js
 (function () {
   const API_BASE = 'https://matrix.org/_matrix/client';
   const VERS = 'r0';
@@ -11,212 +8,294 @@
     const token = window.AppAuth?.accessToken || '';
     return { 'Authorization': 'Bearer ' + token };
   }
+
   function hasAuth() {
     return Boolean(window.AppAuth?.accessToken);
   }
 
   async function apiJson(url, opts = {}) {
-    const res = await fetch(url, opts);
-    let data = {};
-    try { data = await res.json(); } catch (_) {}
-    return { res, data };
+    try {
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      return { res, data };
+    } catch (error) {
+      console.error('API request failed:', error);
+      return { res: { ok: false }, data: { error: 'Network error' } };
+    }
   }
 
-  // ---------- РЕНДЕР ----------
   function renderRooms(host, state) {
     const list = host.querySelector('#rooms-list');
-    list.innerHTML = '';
+    
+    if (!state.rooms || state.rooms.length === 0) {
+      list.innerHTML = '<li class="sidebar__empty">Немає доступних кімнат</li>';
+      return;
+    }
 
-    state.rooms.forEach(room => {
-      const li = document.createElement('li');
-      li.className = 'flex items-center justify-between rounded-lg p-2 cursor-pointer hover:bg-indigo-50';
-      if (room.roomId === state.roomId) li.classList.add('active');
+    list.innerHTML = state.rooms.map(room => `
+      <li class="sidebar-list__item ${room.roomId === state.roomId ? 'sidebar-list__item--active' : ''}" 
+          data-room-id="${room.roomId}">
+        <div class="sidebar-list__item-content">
+          <div class="sidebar-list__item-icon">#</div>
+          <span class="sidebar-list__item-name" title="${room.name || room.roomId}">
+            ${room.name || room.roomId}
+          </span>
+        </div>
+        <div class="sidebar-list__item-actions">
+          <button class="sidebar-list__btn sidebar-list__btn--delete" title="Покинути кімнату">
+            ×
+          </button>
+        </div>
+      </li>
+    `).join('');
 
-      // назва
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'flex-1 truncate';
-      nameSpan.textContent = room.name || room.roomId;
-
-      // кнопка leave
-      const btn = document.createElement('button');
-      btn.className = 'ml-2 text-red-500 hover:text-red-700 text-xs font-medium';
-      btn.title = 'Leave room';
-      btn.textContent = '× Delete';
-
-      li.addEventListener('click', () => switchRoom(host, state, room.roomId));
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        leaveRoom(host, state, room.roomId);
+    // Add event listeners
+    list.querySelectorAll('.sidebar-list__item').forEach(item => {
+      const roomId = item.dataset.roomId;
+      
+      item.addEventListener('click', (e) => {
+        if (!e.target.classList.contains('sidebar-list__btn')) {
+          switchRoom(host, state, roomId);
+        }
       });
 
-      li.appendChild(nameSpan);
-      li.appendChild(btn);
-      list.appendChild(li);
+      const deleteBtn = item.querySelector('.sidebar-list__btn--delete');
+      deleteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        leaveRoom(host, state, roomId);
+      });
     });
   }
 
   function renderMembers(host, state) {
     const block = host.querySelector('#members-block');
     const list = host.querySelector('#members-list');
-    if (!state.roomId) {
-      block.hidden = true;
-      list.innerHTML = '';
+
+    if (!state.roomId || !state.members || state.members.length === 0) {
+      list.innerHTML = '<li class="sidebar__empty">Немає учасників або кімната не обрана</li>';
       return;
     }
-    block.hidden = false;
-    list.innerHTML = '';
 
-    state.members.forEach(m => {
-      const li = document.createElement('li');
-      li.className = 'flex items-center justify-between bg-white p-2 rounded border';
+    list.innerHTML = state.members.map(member => `
+      <li class="sidebar__member">
+        <div class="sidebar__member-info">
+          <div class="sidebar__member-avatar">
+            ${(member.displayName || member.userId).charAt(0).toUpperCase()}
+          </div>
+          <div>
+            <div class="sidebar__member-name">${member.displayName || member.userId}</div>
+            <div class="sidebar__member-id">${member.userId}</div>
+          </div>
+        </div>
+        <div class="sidebar__member-actions">
+          <button class="sidebar__kick-btn" title="Вигнати користувача">
+            Вигнати
+          </button>
+        </div>
+      </li>
+    `).join('');
 
-      const left = document.createElement('div');
-      left.innerHTML = `<span class="font-medium">${m.displayName || m.userId}</span>
-                        <span class="text-gray-500 ml-1">${'(' + m.userId.split(':')[0].substring(1) + ')'}</span>`;
-
-      const kickBtn = document.createElement('button');
-      kickBtn.className = 'text-red-600 hover:text-red-800 text-xs font-bold';
-      kickBtn.title = 'Kick user';
-      kickBtn.textContent = '×';
-      kickBtn.addEventListener('click', () => kickUser(host, state, m.userId));
-
-      li.appendChild(left);
-      li.appendChild(kickBtn);
-      list.appendChild(li);
+    // Add event listeners for kick buttons
+    list.querySelectorAll('.sidebar__kick-btn').forEach((btn, index) => {
+      btn.addEventListener('click', () => {
+        const member = state.members[index];
+        if (member) {
+          kickUser(host, state, member.userId);
+        }
+      });
     });
   }
 
-  // ---------- API ДІЇ ----------
   async function fetchRoomsWithNames(state) {
     if (!hasAuth()) return;
+
     const { res, data } = await apiJson(`${API_BASE}/${VERS}/joined_rooms`, {
       headers: authHeader()
     });
-    if (!res.ok) return;
 
-    const out = [];
-    for (const id of (data.joined_rooms || [])) {
+    if (!res.ok) {
+      console.error('Failed to fetch rooms:', data);
+      return;
+    }
+
+    const rooms = [];
+    for (const roomId of (data.joined_rooms || [])) {
       let name = '';
       try {
-        const r2 = await fetch(`${API_BASE}/${VERS}/rooms/${enc(id)}/state/m.room.name`, {
+        const roomRes = await fetch(`${API_BASE}/${VERS}/rooms/${enc(roomId)}/state/m.room.name`, {
           headers: authHeader()
         });
-        if (r2.ok) {
-          const j = await r2.json();
-          name = j?.name || '';
+        if (roomRes.ok) {
+          const roomData = await roomRes.json();
+          name = roomData?.name || '';
         }
-      } catch(_) {}
-      out.push({ roomId: id, name });
+      } catch (error) {
+        console.error('Failed to fetch room name:', error);
+      }
+      rooms.push({ roomId, name });
     }
-    state.rooms = out;
 
-    // якщо активної кімнати більше немає — скинемо
-    if (state.roomId && !out.find(r => r.roomId === state.roomId)) {
+    state.rooms = rooms;
+
+    // Reset active room if it no longer exists
+    if (state.roomId && !rooms.find(r => r.roomId === state.roomId)) {
       state.roomId = '';
       state.members = [];
+      document.dispatchEvent(new CustomEvent('room:changed', { detail: { roomId: '' } }));
     }
   }
 
   async function createRoom(host, state) {
     const input = host.querySelector('#new-room-name');
-    const val = (input.value || '').trim();
-    if (!val || !hasAuth()) return;
+    const button = host.querySelector('#create-room-btn');
+    const roomIdDisplay = host.querySelector('#new-room-id');
+    const name = input.value.trim();
 
-    const { res, data } = await apiJson(`${API_BASE}/${VERS}/createRoom`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeader() },
-      body: JSON.stringify({ name: val })
-    });
+    if (!name || !hasAuth()) {
+      showError(host, 'Будь ласка, введіть назву кімнати');
+      return;
+    }
 
-    if (res.ok) {
-      input.value = '';
-      await fetchRoomsWithNames(state);
-      if (data.room_id) {
+    button.disabled = true;
+    button.innerHTML = '<span>...</span>';
+
+    try {
+      const { res, data } = await apiJson(`${API_BASE}/${VERS}/createRoom`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json', 
+          ...authHeader() 
+        },
+        body: JSON.stringify({ name })
+      });
+
+      if (res.ok && data.room_id) {
+        input.value = '';
+        roomIdDisplay.style.display = 'block';
+        roomIdDisplay.querySelector('span').textContent = data.room_id;
+        
+        await fetchRoomsWithNames(state);
         await switchRoom(host, state, data.room_id);
-        const rid = host.querySelector('#new-room-id');
-        rid.hidden = false;
-        rid.querySelector('span').textContent = data.room_id;
+        renderRooms(host, state);
+        
+        // Hide room ID after 5 seconds
+        setTimeout(() => {
+          roomIdDisplay.style.display = 'none';
+        }, 5000);
+      } else {
+        showError(host, `Помилка створення: ${data.error || 'Невідома помилка'}`);
       }
-      renderRooms(host, state);
-    } else {
-      alert('Failed to create room: ' + (data.error || 'Error'));
+    } catch (error) {
+      showError(host, 'Мережева помилка');
+    } finally {
+      button.disabled = false;
+      button.innerHTML = '<span>+</span>';
     }
   }
 
   async function leaveRoom(host, state, roomId) {
     if (!hasAuth() || !roomId) return;
-    if (!confirm('Leave (delete from my list) this room?')) return;
+
+    if (!confirm('Ви дійсно бажаєте покинути цю кімнату?')) return;
 
     const { res, data } = await apiJson(`${API_BASE}/${VERS}/rooms/${enc(roomId)}/leave`, {
       method: 'POST',
       headers: authHeader()
     });
+
     if (res.ok) {
-      state.rooms = state.rooms.filter(r => r.roomId !== roomId);
-      if (state.roomId === roomId) {
-        state.roomId = '';
-        state.members = [];
-        // повідомимо інші компоненти
-        document.dispatchEvent(new CustomEvent('room:selected', { detail: { roomId: '' } }));
-      }
       await fetchRoomsWithNames(state);
       renderRooms(host, state);
       renderMembers(host, state);
-      alert('Room left.');
     } else {
-      console.error('leave failed:', data);
-      alert('Cannot leave room: ' + (data.error || 'Unknown error'));
+      showError(host, `Помилка: ${data.error || 'Невідома помилка'}`);
     }
   }
 
   async function switchRoom(host, state, roomId) {
     if (!roomId) return;
+
+    console.log('Switching to room:', roomId); // Додано для дебагу
+    
     state.roomId = roomId;
     await fetchRoomMembers(state);
     renderRooms(host, state);
     renderMembers(host, state);
-    // повідомляємо чат/юзер компоненти
-    document.dispatchEvent(new CustomEvent('room:selected', { detail: { roomId } }));
+    
+    // ВАЖЛИВО: Відправляємо подію з правильним roomId
+    document.dispatchEvent(new CustomEvent('room:changed', { 
+      detail: { roomId: roomId } 
+    }));
+    
+    // Оновлюємо глобальний стан
+    if (window.AppAuth) {
+      window.AppAuth.currentRoomId = roomId;
+    }
   }
 
   async function fetchRoomMembers(state) {
     if (!hasAuth() || !state.roomId) return;
-    const { res, data } = await apiJson(`${API_BASE}/${VERS}/rooms/${enc(state.roomId)}/members?at=`, {
-      headers: authHeader()
-    });
-    if (!res.ok) {
+
+    const { res, data } = await apiJson(
+      `${API_BASE}/${VERS}/rooms/${enc(state.roomId)}/members?at=`,
+      { headers: authHeader() }
+    );
+
+    if (res.ok) {
+      state.members = (data.chunk || [])
+        .filter(ev => ev.type === 'm.room.member' && ev.content?.membership === 'join')
+        .map(ev => ({
+          userId: ev.state_key,
+          displayName: ev.content?.displayname || ev.state_key
+        }));
+    } else {
       state.members = [];
-      return;
     }
-    state.members = (data.chunk || [])
-      .filter(ev => ev.type === 'm.room.member' && ev.content?.membership === 'join')
-      .map(ev => ({ userId: ev.state_key, displayName: ev.content?.displayname || ev.state_key }));
   }
 
   async function kickUser(host, state, userId) {
     if (!hasAuth() || !state.roomId || !userId) return;
-    if (!confirm(`Kick ${userId} from room?`)) return;
+
+    if (!confirm(`Вигнати користувача ${userId} з кімнати?`)) return;
 
     const { res, data } = await apiJson(
       `${API_BASE}/${VERS}/rooms/${enc(state.roomId)}/kick`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        headers: { 
+          'Content-Type': 'application/json', 
+          ...authHeader() 
+        },
         body: JSON.stringify({ user_id: userId })
       }
     );
 
     if (res.ok) {
-      state.members = state.members.filter(m => m.userId !== userId);
+      await fetchRoomMembers(state);
       renderMembers(host, state);
-      alert(`User ${userId} kicked.`);
     } else {
-      console.error('kick failed:', data);
-      alert('Cannot kick: ' + (data.error || 'Unknown error'));
+      showError(host, `Помилка: ${data.error || 'Невідома помилка'}`);
     }
   }
 
-  // ---------- ПУБЛІЧНИЙ API КОМПОНЕНТА ----------
+  function showError(host, message) {
+    // Remove existing errors
+    const existingError = host.querySelector('.sidebar__error');
+    if (existingError) {
+      existingError.remove();
+    }
+
+    const errorEl = document.createElement('div');
+    errorEl.className = 'sidebar__error';
+    errorEl.textContent = message;
+    
+    host.querySelector('.sidebar__content').prepend(errorEl);
+    
+    setTimeout(() => {
+      errorEl.remove();
+    }, 5000);
+  }
+
   window.Sidebar = {
     init(host) {
       const state = {
@@ -225,25 +304,54 @@
         members: []
       };
 
-      // кнопки/інпут
+      // Set up event listeners
       const createBtn = host.querySelector('#create-room-btn');
-      const input = host.querySelector('#new-room-name');
+      const roomInput = host.querySelector('#new-room-name');
 
       createBtn.addEventListener('click', () => createRoom(host, state));
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') createRoom(host, state);
+      
+      roomInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+          createRoom(host, state);
+        }
       });
 
-      // якщо вже авторизовані — тягнемо кімнати
+      roomInput.addEventListener('input', () => {
+        // Clear any existing errors when user types
+        const error = host.querySelector('.sidebar__error');
+        if (error) error.remove();
+      });
+
+      // Load rooms if already authenticated
       if (hasAuth()) {
-        fetchRoomsWithNames(state).then(() => renderRooms(host, state));
+        fetchRoomsWithNames(state).then(() => {
+          renderRooms(host, state);
+          renderMembers(host, state);
+        });
       }
 
-      // якщо інші частини апки перепризначили кімнату
+      // Listen for external room changes
       document.addEventListener('room:force', (e) => {
         const { roomId } = e.detail || {};
-        if (roomId) switchRoom(host, state, roomId);
+        if (roomId) {
+          switchRoom(host, state, roomId);
+        }
       });
+
+      // Listen for auth success to load rooms
+      document.addEventListener('auth:success', () => {
+        fetchRoomsWithNames(state).then(() => {
+          renderRooms(host, state);
+          renderMembers(host, state);
+        });
+      });
+
+      // ВАЖЛИВО: Додаємо метод для отримання поточної кімнати
+      window.Sidebar.getCurrentRoomId = () => state.roomId;
+    },
+
+    getCurrentRoomId() {
+      return '';
     }
   };
 })();
