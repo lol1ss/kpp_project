@@ -44,6 +44,15 @@
       return await res.text();
     }
 
+    // Запитуємо дозвіл на сповіщення
+    document.addEventListener('DOMContentLoaded', () => {
+      if (Notification.permission === 'default') {
+        Notification.requestPermission().then(permission => {
+          console.log('Notification permission:', permission);
+        });
+      }
+    });
+
     document.addEventListener('DOMContentLoaded', async () => {
       const loginHost = document.getElementById('login-root');
       try {
